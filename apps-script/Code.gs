@@ -30,12 +30,18 @@ var CONFIG = {
   // 연락처 저장명 / 문안에 사용할 프로그램명
   PROGRAM_NAME: '긁적긁적',
 
-  // 푸시 알림(Join) — 이 구성에서는 사용 안 함(폴링/수동 버튼 방식).
-  // 나중에 즉시 푸시가 필요해지면 JOIN_ENABLED를 true로 바꾸고 아래 두 값을
-  // https://joinjoaomgcd.appspot.com 에서 받아 채우면 됨.
+  // ── 알림(텔레그램) ───────────────────────────────────────────────────
+  // 신청/보류/실패 발생 시 즉시 텔레그램으로 푸시. 설정 방법은 docs/01-google-setup.md 참고.
+  //  1) 텔레그램에서 @BotFather 로 봇 생성 → 받은 토큰을 TELEGRAM_BOT_TOKEN 에 입력
+  //  2) 만든 봇과 대화 시작(아무 메시지 전송) 후, getChatId() 함수 실행 → 나온 chat id 입력
+  TELEGRAM_ENABLED: true,
+  TELEGRAM_BOT_TOKEN: 'CHANGE_ME_TELEGRAM_BOT_TOKEN',  // 예: 123456789:AAxxxxxxxx
+  TELEGRAM_CHAT_ID: 'CHANGE_ME_TELEGRAM_CHAT_ID',      // 예: 1234567890 (본인 chat id)
+
+  // (선택) Join 푸시 — 미사용. 쓰려면 JOIN_ENABLED=true + 키 입력.
+  JOIN_ENABLED: false,
   JOIN_API_KEY: '',
   JOIN_DEVICE_ID: '',
-  JOIN_ENABLED: false, // 폴링/수동 버튼만 사용 (Join 미사용)
 
   // 폼 응답이 적재되는 시트 탭 이름. 이 폼의 응답 탭은 '설문지 응답 시트1'.
   // 빈 문자열이면 첫 번째 시트를 사용.
@@ -361,14 +367,37 @@ function doPost(e) {
 }
 
 /* ====================================================================== *
- * Join 푸시 (관측성/통지)
+ * 운영자 통지 (관측성) — 활성화된 채널로 푸시 (텔레그램 / Join)
  * ====================================================================== */
 function pushToPhone_(title, text) {
-  if (!CONFIG.JOIN_ENABLED) return;
-  if (!CONFIG.JOIN_API_KEY || CONFIG.JOIN_API_KEY.indexOf('CHANGE_ME') === 0) {
-    log_('WARN', 0, 'push', 'Join 미설정 — 푸시 생략: ' + title);
+  if (CONFIG.TELEGRAM_ENABLED) sendTelegram_(title, text);
+  if (CONFIG.JOIN_ENABLED) sendJoin_(title, text);
+}
+
+/** 텔레그램 봇으로 메시지 전송 */
+function sendTelegram_(title, text) {
+  var token = CONFIG.TELEGRAM_BOT_TOKEN;
+  var chatId = CONFIG.TELEGRAM_CHAT_ID;
+  if (!token || token.indexOf('CHANGE_ME') === 0 || !chatId || String(chatId).indexOf('CHANGE_ME') === 0) {
+    log_('WARN', 0, 'telegram', '텔레그램 미설정 — 알림 생략: ' + title);
     return;
   }
+  try {
+    var url = 'https://api.telegram.org/bot' + token + '/sendMessage';
+    var res = UrlFetchApp.fetch(url, {
+      method: 'post',
+      payload: { chat_id: String(chatId), text: title + '\n' + text },
+      muteHttpExceptions: true
+    });
+    log_('INFO', 0, 'telegram', title + ' (' + res.getResponseCode() + ')');
+  } catch (err) {
+    log_('ERROR', 0, 'telegram', '텔레그램 실패: ' + err);
+  }
+}
+
+/** (선택) Join 푸시 */
+function sendJoin_(title, text) {
+  if (!CONFIG.JOIN_API_KEY || CONFIG.JOIN_API_KEY.indexOf('CHANGE_ME') === 0) return;
   try {
     var url = 'https://joinjoaomgcd.appspot.com/_ah/api/messaging/v1/sendPush'
       + '?apikey=' + encodeURIComponent(CONFIG.JOIN_API_KEY)
@@ -376,10 +405,31 @@ function pushToPhone_(title, text) {
       + '&title=' + encodeURIComponent(title)
       + '&text=' + encodeURIComponent(text);
     var res = UrlFetchApp.fetch(url, { muteHttpExceptions: true });
-    log_('INFO', 0, 'push', title + ' (' + res.getResponseCode() + ')');
+    log_('INFO', 0, 'join', title + ' (' + res.getResponseCode() + ')');
   } catch (err) {
-    log_('ERROR', 0, 'push', '푸시 실패: ' + err);
+    log_('ERROR', 0, 'join', 'Join 실패: ' + err);
   }
+}
+
+/**
+ * 텔레그램 chat id 확인용 — 봇과 대화 시작(아무 메시지 전송) 후 이 함수를 실행하면
+ * 로그(또는 알림창)에 chat id 가 표시됩니다. 그 값을 CONFIG.TELEGRAM_CHAT_ID 에 입력하세요.
+ */
+function getChatId() {
+  var token = CONFIG.TELEGRAM_BOT_TOKEN;
+  if (!token || token.indexOf('CHANGE_ME') === 0) {
+    Logger.log('먼저 CONFIG.TELEGRAM_BOT_TOKEN 을 입력하세요.');
+    return;
+  }
+  var res = UrlFetchApp.fetch('https://api.telegram.org/bot' + token + '/getUpdates', { muteHttpExceptions: true });
+  var data = JSON.parse(res.getContentText());
+  if (!data.ok || !data.result || !data.result.length) {
+    Logger.log('업데이트가 없습니다. 텔레그램에서 봇에게 아무 메시지나 먼저 보낸 뒤 다시 실행하세요.');
+    return;
+  }
+  var last = data.result[data.result.length - 1];
+  var chat = (last.message && last.message.chat) || (last.my_chat_member && last.my_chat_member.chat);
+  Logger.log('chat id = ' + (chat && chat.id) + ' (이 값을 CONFIG.TELEGRAM_CHAT_ID 에 입력)');
 }
 
 /* ====================================================================== *
