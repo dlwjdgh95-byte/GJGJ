@@ -58,11 +58,19 @@ var CONFIG = {
   COLS: {
     NAME: '이름',              // 신청자명 (필수)
     PHONE: '연락처',           // 원본 전화번호 (필수) — 이 폼은 '연락처' 항목
+    EMAIL: '이메일 주소',      // 구글 연락처에 함께 저장
     // 문안 템플릿에서 쓰는 추가 항목(키 이름은 자유, 값은 실제 헤더명)
     SESSION: '참여희망 회차',  // 예: "2026년 5월 31일(일) : 'AI'"
     JOB: '직업(학생, 직장인, 프리랜서 등 대략적인 일)',
     AGE: '나이'
   },
+
+  // ── 구글 연락처 자동 저장(People API) ────────────────────────────────
+  // 신청 검증 통과 즉시 구글 연락처에 자동 저장. 저장 계정 = 스크립트 배포 계정.
+  // 사전: 에디터 → 서비스(+) → People API 추가 + contacts 권한 승인 (docs/01 참고)
+  CONTACT_ENABLED: true,
+  CONTACT_INCLUDE_EMAIL: true,    // 이메일도 함께 저장
+  // 저장 이름 = '{이름} [PROGRAM_NAME]' (예: 홍길동 [긁적긁적])
 
   // 시스템이 관리하는 헬퍼 컬럼들의 헤더명 (없으면 자동 생성)
   SYS_COLS: {
@@ -189,8 +197,26 @@ function processRow_(sheet, rowNum, notify) {
   setSys('HOLD_REASON', '');
   log_('INFO', rowNum, 'ready', name + ' / ' + phone.domestic);
 
+  // ── 구글 연락처 자동 저장 (신청 즉시) ──
+  // 실시간 제출(notify=true)에서만 저장 — backfill은 대량 생성 방지 위해 제외.
+  var contactNote = '';
+  if (notify && CONFIG.CONTACT_ENABLED) {
+    var email = get(CONFIG.COLS.EMAIL);
+    var cr = saveGoogleContact_(name, phone.domestic, phone.e164, email);
+    if (cr.created) { setSys('CONTACT_SAVED', 'Y'); contactNote = '\n(연락처 저장됨)'; }
+    else if (cr.skipped) { setSys('CONTACT_SAVED', '중복'); contactNote = '\n(연락처 이미 있음)'; }
+    else {
+      setSys('CONTACT_SAVED', 'ERR');
+      contactNote = '\n(연락처 저장 실패: ' + cr.error + ')';
+      log_('ERROR', rowNum, 'contact', cr.error);
+      pushToPhone_('[연락처 저장 실패]', name + ' — ' + cr.error);
+    }
+  }
+
+  // ── 텔레그램 알림 (문안 전체 + 번호 → 운영자가 복사해 직접 문자 발송) ──
   if (notify) {
-    pushToPhone_('[신규 신청] ' + name, '발송 대기 1건. 폰에서 확인 후 발송하세요.');
+    pushToPhone_('[신규 신청] ' + name,
+      '번호: ' + phone.domestic + '\n\n' + message + contactNote);
   }
   return { status: STATUS.READY, reason: '' };
 }
@@ -250,6 +276,57 @@ function buildMessage_(rowObj) {
 }
 
 /* ====================================================================== *
+ * 구글 연락처 저장 (People API, 배포 계정의 연락처에 저장)
+ *   - 저장명: '{이름} [PROGRAM_NAME]'  (예: 홍길동 [긁적긁적])
+ *   - 전화(domestic) + (옵션) 이메일 저장
+ *   - 정규화 번호 기준 중복이면 새로 만들지 않고 건너뜀
+ * 반환: { created } | { skipped } | { error }
+ * ====================================================================== */
+function saveGoogleContact_(name, domestic, e164, email) {
+  try {
+    // 1) 중복 확인 — 번호로 기존 연락처 검색 (searchContacts 는 워밍업 1회 권장)
+    if (contactExistsByPhone_(domestic, e164)) {
+      log_('INFO', 0, 'contact', '중복 건너뜀: ' + name + ' / ' + domestic);
+      return { skipped: true };
+    }
+    // 2) 생성
+    var contact = {
+      names: [{ givenName: name + ' [' + CONFIG.PROGRAM_NAME + ']' }],
+      phoneNumbers: [{ value: domestic, type: 'mobile' }]
+    };
+    if (CONFIG.CONTACT_INCLUDE_EMAIL && email) {
+      contact.emailAddresses = [{ value: email }];
+    }
+    People.People.createContact(contact);
+    log_('INFO', 0, 'contact', '저장: ' + name + ' [' + CONFIG.PROGRAM_NAME + '] / ' + domestic);
+    return { created: true };
+  } catch (err) {
+    return { error: String(err && err.message || err) };
+  }
+}
+
+/** 정규화 번호로 기존 연락처 존재 여부 확인 */
+function contactExistsByPhone_(domestic, e164) {
+  // searchContacts: 첫 호출은 캐시 워밍업 용도(빈 쿼리) — 결과는 무시
+  try { People.People.searchContacts({ query: '', readMask: 'phoneNumbers' }); } catch (e) {}
+  var res = People.People.searchContacts({
+    query: domestic,
+    readMask: 'names,phoneNumbers',
+    pageSize: 20
+  });
+  var results = (res && res.results) || [];
+  for (var i = 0; i < results.length; i++) {
+    var nums = (results[i].person && results[i].person.phoneNumbers) || [];
+    for (var j = 0; j < nums.length; j++) {
+      var d = String(nums[j].value || '').replace(/[^0-9]/g, '');
+      // 저장 형식이 010… 또는 +8210… 어느 쪽이든 끝 10자리(휴대폰 가입자번호)로 비교
+      if (d.slice(-10) === domestic.slice(-10)) return true;
+    }
+  }
+  return false;
+}
+
+/* ====================================================================== *
  * 웹앱 — GET: Tasker 가 READY 행을 가져감
  *   ?action=next&token=...   → 가장 오래된 READY 행 1건 JSON
  *   ?action=pending&token=...→ READY 건수만
@@ -289,7 +366,7 @@ function doGet(e) {
       domestic: get(CONFIG.SYS_COLS.PHONE_DOMESTIC),
       e164: get(CONFIG.SYS_COLS.PHONE_E164),
       message: get(CONFIG.SYS_COLS.MESSAGE),
-      contactName: '[' + CONFIG.PROGRAM_NAME + '] ' + get(CONFIG.COLS.NAME)
+      contactName: get(CONFIG.COLS.NAME) + ' [' + CONFIG.PROGRAM_NAME + ']'
     });
   } catch (err) {
     log_('ERROR', 0, 'doGet', String(err && err.stack || err));
@@ -579,4 +656,14 @@ function _testNormalize() {
   cases.forEach(function (c) {
     Logger.log(c + ' => ' + JSON.stringify(normalizePhone_(c)));
   });
+}
+
+/**
+ * 구글 연락처 저장 점검 — 에디터에서 실행.
+ * 처음 실행 시 People API/contacts 권한 승인이 뜨면 허용.
+ * 실행 후 contacts.google.com 에서 '테스트 [긁적긁적]' 확인. 한 번 더 실행 → 중복 미생성.
+ */
+function _testContact() {
+  var r = saveGoogleContact_('테스트', '01000000000', '+821000000000', 'test@example.com');
+  Logger.log('saveGoogleContact_ => ' + JSON.stringify(r));
 }
