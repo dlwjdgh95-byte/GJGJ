@@ -25,7 +25,7 @@ var CONFIG = {
   SECRET_TOKEN: 'CHANGE_ME_TO_A_LONG_RANDOM_TOKEN',
 
   // 연락처 저장명 / 문안에 사용할 프로그램명
-  PROGRAM_NAME: 'GJGJ',
+  PROGRAM_NAME: '긁적긁적',
 
   // Join(joaoapps) 푸시 설정. https://joinjoaomgcd.appspot.com 에서 확인.
   // JOIN_API_KEY: 계정 API Key, JOIN_DEVICE_ID: 운영자 폰의 deviceId(또는 'group.android')
@@ -33,22 +33,25 @@ var CONFIG = {
   JOIN_DEVICE_ID: 'CHANGE_ME_JOIN_DEVICE_ID',
   JOIN_ENABLED: true, // 푸시 비활성화하고 폴링만 쓰려면 false
 
-  // 폼 응답이 적재되는 시트 탭 이름. 보통 '설문지 응답 시트1' / 'Form Responses 1'.
+  // 폼 응답이 적재되는 시트 탭 이름. 이 폼의 응답 탭은 '설문지 응답 시트1'.
   // 빈 문자열이면 첫 번째 시트를 사용.
-  RESPONSE_SHEET_NAME: '',
+  RESPONSE_SHEET_NAME: '설문지 응답 시트1',
 
   // 로그가 쌓일 탭 이름(없으면 자동 생성)
   LOG_SHEET_NAME: '_Log',
 
   // ── 컬럼 매핑 ────────────────────────────────────────────────────────
   // 헤더(1행)의 "정확한 컬럼명"을 적는다. 폼 질문 텍스트와 동일해야 함.
+  // (헤더 앞뒤 공백은 자동으로 무시되므로 공백 없이 적으면 됨)
   // 시스템이 관리하는 헬퍼 컬럼(STATUS 등)은 없으면 자동으로 헤더에 추가된다.
+  // ↓ 이 폼('[긁적긁적] 글쓰기 모임 신청서')의 실제 항목으로 채워져 있음.
   COLS: {
     NAME: '이름',              // 신청자명 (필수)
-    PHONE: '전화번호',          // 원본 전화번호 (필수)
-    // 문안 템플릿에서 쓰는 추가 항목들(선택). 키 이름은 자유, 값은 실제 헤더명.
-    PROGRAM: '신청 프로그램',
-    DATE: '희망 일자'
+    PHONE: '연락처',           // 원본 전화번호 (필수) — 이 폼은 '연락처' 항목
+    // 문안 템플릿에서 쓰는 추가 항목(키 이름은 자유, 값은 실제 헤더명)
+    SESSION: '참여희망 회차',  // 예: "2026년 5월 31일(일) : 'AI'"
+    JOB: '직업(학생, 직장인, 프리랜서 등 대략적인 일)',
+    AGE: '나이'
   },
 
   // 시스템이 관리하는 헬퍼 컬럼들의 헤더명 (없으면 자동 생성)
@@ -66,9 +69,9 @@ var CONFIG = {
   // {PROGRAM_NAME} 은 CONFIG.PROGRAM_NAME, 그 외 {키} 는 COLS 의 키 이름.
   // 실제 운영 문구로 교체할 것.
   MESSAGE_TEMPLATE:
-    '[{PROGRAM_NAME}] {NAME}님, {PROGRAM} 신청이 정상 접수되었습니다.\n' +
-    '희망 일자: {DATE}\n' +
-    '자세한 안내는 추후 개별 연락드리겠습니다. 감사합니다.'
+    '[{PROGRAM_NAME}] {NAME}님, 글쓰기 모임 신청이 정상 접수되었습니다.\n' +
+    '신청하신 회차: {SESSION}\n' +
+    '모임 관련 자세한 안내는 추후 개별 연락드리겠습니다. 감사합니다.'
 };
 
 /* ====================================================================== *
