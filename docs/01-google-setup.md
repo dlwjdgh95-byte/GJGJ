@@ -10,8 +10,8 @@
 ## 0. 사전 준비물
 
 - 구글폼 1개와, 그 응답이 적재되는 **응답 시트**(구글폼 편집 → 응답 → 시트로 연결)
-- 폼에 최소 **이름**, **전화번호** 질문이 있어야 합니다. 안내 문안에 쓸 추가 질문(프로그램명, 희망 일자 등)이 있으면 더 좋습니다.
-- Join(joaoapps) 계정/앱 — 푸시 알림용. (폰 설정은 `02-tasker-setup.md` 참고. API Key/DeviceId는 여기서 사용)
+- 폼에 최소 **이름**, **연락처(전화번호)** 질문이 있어야 합니다. 안내 문안에 쓸 추가 질문(참여 회차 등)이 있으면 더 좋습니다.
+- (이 구성은 즉시 푸시 Join을 **사용하지 않습니다.** 폰에서 "대기건 확인" 버튼/저빈도 폴링으로 가져옵니다.)
 
 ---
 
@@ -33,14 +33,13 @@
 | 항목 | 설명 | 예시 |
 |---|---|---|
 | `SECRET_TOKEN` | 웹앱 보호용 비밀 토큰. **길고 무작위**하게. 폰의 Tasker에도 같은 값을 넣습니다. | `k9Xq2_7fLm...` |
-| `PROGRAM_NAME` | 문안/연락처 저장명에 쓰일 프로그램명 | `GJGJ` |
-| `JOIN_API_KEY` | Join 계정 API Key | (Join 사이트에서 복사) |
-| `JOIN_DEVICE_ID` | 운영자 폰의 deviceId(또는 `group.android`) | (Join 사이트에서 복사) |
-| `JOIN_ENABLED` | 푸시 사용 여부. 폴링만 쓰면 `false` | `true` |
+| `PROGRAM_NAME` | 문안/연락처 저장명에 쓰일 프로그램명 | `긁적긁적` |
+| `JOIN_ENABLED` | 푸시 사용 여부. **이 구성은 `false`(폴링/수동 버튼)**. 나중에 즉시 푸시 원하면 `true`로 바꾸고 아래 두 값 채움 | `false` |
+| `JOIN_API_KEY` / `JOIN_DEVICE_ID` | (Join 사용 시에만) Join 계정 API Key / 폰 deviceId. 미사용이면 빈 값 | `''` |
 | `RESPONSE_SHEET_NAME` | 응답 탭 이름. 비우면 첫 번째 시트 사용 | `'설문지 응답 시트1'` |
-| `COLS.NAME` / `COLS.PHONE` | **헤더(1행)와 정확히 일치하는** 컬럼명 | `'이름'`, `'전화번호'` |
-| `COLS.*` (추가) | 문안 템플릿에서 쓸 추가 질문의 헤더명 | `'신청 프로그램'`, `'희망 일자'` |
-| `MESSAGE_TEMPLATE` | 안내 문안. `{NAME}`, `{PROGRAM}` 등 `COLS` 키와 `{PROGRAM_NAME}` 치환 | 본문 참고 |
+| `COLS.NAME` / `COLS.PHONE` | **헤더(1행)와 정확히 일치하는** 컬럼명 (이 폼은 이미 채워둠) | `'이름'`, `'연락처'` |
+| `COLS.*` (추가) | 문안 템플릿에서 쓸 추가 질문의 헤더명 | `'참여희망 회차'` |
+| `MESSAGE_TEMPLATE` | 안내 문안. `{NAME}`, `{SESSION}` 등 `COLS` 키와 `{PROGRAM_NAME}` 치환 | 본문 참고 |
 
 > **토큰 만드는 법(예)**: 브라우저 콘솔에서
 > `crypto.randomUUID()+crypto.randomUUID()` 실행 → 결과 복사.
@@ -64,13 +63,15 @@
    (좌측 **트리거(시계 아이콘)** 메뉴에서 확인 가능)
 4. `_Log` 탭과 헬퍼 컬럼이 자동 생성되었는지 시트에서 확인합니다.
 
-> **왜 설치형 트리거인가?** 단순 트리거(`onFormSubmit` 자동)는 `UrlFetchApp`(외부 푸시)
-> 호출 권한이 없습니다. `setupTrigger`로 만든 **설치형** 트리거는 소유자 권한으로
-> 실행되어 Join 푸시를 보낼 수 있습니다.
+> **왜 설치형 트리거인가?** 폼 제출 시 검증·정규화·문안 생성을 **구글 서버에서 자동**으로
+> 끝내두기 위함입니다(폰이 꺼져 있어도 동작). 폰은 나중에 폴링/버튼으로 결과만 가져갑니다.
+> (설치형 트리거는 나중에 Join 푸시를 켤 때도 그대로 재사용됩니다.)
 
 ### (선택) 기존 응답 일괄 처리
 도입 전에 이미 쌓인 응답이 있다면, `backfillPending` 함수를 1회 실행하면
 빈 상태 행들을 검증·문안 생성 후 `READY`로 전환합니다.
+> ⚠️ 이 폼에는 2024년부터 쌓인 신청이 **수십 건** 있습니다. backfill을 돌리면 그게 전부
+> 발송 대기(`READY`)로 잡힙니다. **앞으로 들어올 신규 신청만** 처리하려면 실행하지 마세요.
 
 ---
 
@@ -99,7 +100,7 @@
 
 - 대기 건수 확인:
   `…/exec?action=pending&token=당신의_토큰`
-  → `{"ok":true,"count":N}`
+  → `{"ok":true,"count":N,"hold":H,"failed":F}` (발송대기/보류/실패 건수)
 - 다음 READY 행 가져오기(읽기 전용, 상태 안 바꿈):
   `…/exec?action=next&token=당신의_토큰`
   → `{"ok":true,"none":false,"row":3,"name":"...","domestic":"010...","message":"..."}`
@@ -114,17 +115,15 @@
 | 메서드 | 파라미터 | 동작 |
 |---|---|---|
 | GET | `action=next&token=` | 가장 오래된 `READY` 행 1건 JSON 반환(없으면 `none:true`) |
-| GET | `action=pending&token=` | `READY` 건수 |
+| GET | `action=pending&token=` | 발송대기(`READY`)/보류(`HOLD`)/실패(`FAILED`) 건수 |
 | POST | `action=markSent&row=N&token=` | 상태 `SENT`+발송시각(이미 SENT면 `duplicate:true`로 무시 — 멱등성) |
-| POST | `action=markFailed&row=N&reason=...&token=` | 상태 `FAILED`+사유, 실패 푸시 |
+| POST | `action=markFailed&row=N&reason=...&token=` | 상태 `FAILED`+사유 기록 |
 | POST | `action=markContact&row=N&token=` | 연락처 저장됨 표시(`_contact=Y`) |
 
 ---
 
 ## 문제 해결
 
-- **푸시가 안 와요**: `CONFIG.JOIN_*` 값 확인, `JOIN_ENABLED:true` 확인, `_Log` 탭에서
-  `push` 행의 응답 코드 확인. Join 앱이 폰에서 실행 중인지 확인.
 - **웹앱이 unauthorized**: Tasker의 토큰과 `CONFIG.SECRET_TOKEN`이 정확히 같은지 확인.
 - **컬럼을 못 찾음(문안이 비어 있음)**: `CONFIG.COLS` 값이 시트 1행 헤더와 **글자 그대로**
   일치하는지 확인(앞뒤 공백 주의).

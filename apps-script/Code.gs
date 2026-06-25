@@ -3,15 +3,18 @@
  * 시트 측 두뇌 — Google Apps Script
  *
  * 역할:
- *   1) 폼 제출(onFormSubmit) 시 검증 → 전화번호 정규화 → 문안 생성 → 상태 READY 기록 → 폰으로 Join 푸시
+ *   1) 폼 제출(onFormSubmit) 시 검증 → 전화번호 정규화 → 문안 생성 → 상태 READY 기록
  *   2) 웹앱(doGet/doPost)으로 Tasker(폰)에 READY 행을 넘겨주고, 발송 결과를 다시 받아 상태 갱신
  *   3) 모든 동작을 Log 시트에 기록(관측성)
  *
+ * 감지: 이 구성은 즉시 푸시(Join)를 사용하지 않음. 폰이 폴링/수동 버튼으로 READY 행을
+ *       가져감. (JOIN_ENABLED=true로 켜면 폼 제출 즉시 푸시 통지도 가능 — 기본 off)
+ *
  * 전역 원칙:
  *   - 멱등성: 발송 직후 markSent 가 상태를 SENT 로 바꾸고, 낙관적 체크로 중복 발송을 서버에서 한 번 더 차단
- *   - 관측성: 모든 단계 success/fail 을 Log 시트 + Join 푸시로 통지
+ *   - 관측성: 모든 단계 success/fail 을 Log 시트에 기록. 보류/실패 건수는 action=pending 으로 노출
  *   - 반자동: 외부 발송(SMS)은 Tasker 쪽에서 운영자 확인 후 실행(여기서는 발송하지 않음)
- *   - 무음 누락 금지: 검증 실패(HOLD)/전송 실패(FAILED)는 반드시 푸시로 운영자에게 통지
+ *   - 무음 누락 금지: 검증 실패(HOLD)/전송 실패(FAILED)는 시트 상태+Log 기록, 폰 버튼/폴링 시 알림
  *
  * 설치/배포 절차는 docs/01-google-setup.md 참고.
  */
@@ -27,11 +30,12 @@ var CONFIG = {
   // 연락처 저장명 / 문안에 사용할 프로그램명
   PROGRAM_NAME: '긁적긁적',
 
-  // Join(joaoapps) 푸시 설정. https://joinjoaomgcd.appspot.com 에서 확인.
-  // JOIN_API_KEY: 계정 API Key, JOIN_DEVICE_ID: 운영자 폰의 deviceId(또는 'group.android')
-  JOIN_API_KEY: 'CHANGE_ME_JOIN_API_KEY',
-  JOIN_DEVICE_ID: 'CHANGE_ME_JOIN_DEVICE_ID',
-  JOIN_ENABLED: true, // 푸시 비활성화하고 폴링만 쓰려면 false
+  // 푸시 알림(Join) — 이 구성에서는 사용 안 함(폴링/수동 버튼 방식).
+  // 나중에 즉시 푸시가 필요해지면 JOIN_ENABLED를 true로 바꾸고 아래 두 값을
+  // https://joinjoaomgcd.appspot.com 에서 받아 채우면 됨.
+  JOIN_API_KEY: '',
+  JOIN_DEVICE_ID: '',
+  JOIN_ENABLED: false, // 폴링/수동 버튼만 사용 (Join 미사용)
 
   // 폼 응답이 적재되는 시트 탭 이름. 이 폼의 응답 탭은 '설문지 응답 시트1'.
   // 빈 문자열이면 첫 번째 시트를 사용.
@@ -111,7 +115,7 @@ function onFormSubmit(e) {
 
 /**
  * 한 행을 검증 → 정규화 → 문안 생성 → 상태 기록.
- * notify=true 면 결과를 Join 푸시로 통지.
+ * notify=true 면 결과를 푸시로 통지(Join 사용 시에만 — 기본 off면 no-op).
  * 반환: {status, reason}
  */
 function processRow_(sheet, rowNum, notify) {
@@ -254,7 +258,13 @@ function doGet(e) {
     hdr = getHeaderMap_(sheet);
 
     if (action === 'pending') {
-      return jsonOut_({ ok: true, count: countByStatus_(sheet, hdr, STATUS.READY) });
+      // 폴링/수동 버튼이 한눈에 보도록 보류·실패 건수도 함께 반환(푸시 미사용 대비 관측성)
+      return jsonOut_({
+        ok: true,
+        count: countByStatus_(sheet, hdr, STATUS.READY),
+        hold: countByStatus_(sheet, hdr, STATUS.HOLD),
+        failed: countByStatus_(sheet, hdr, STATUS.FAILED)
+      });
     }
 
     // action=next: 가장 오래된 READY 행
